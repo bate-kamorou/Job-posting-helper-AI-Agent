@@ -1,9 +1,10 @@
 # imports
 import os 
 from dotenv import load_dotenv
-from typing import Annotated, TypedDict, List, Sequence
+from typing import Annotated, TypedDict, List
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from langchain_groq import ChatGroq
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from langchain_core.tools import tool
 from langgraph.graph import StateGraph, END, START
 from langgraph.graph.message import add_messages
@@ -18,7 +19,7 @@ path.append(str(root))
 from brain.vector_brain import Vector_Brain 
 
 # import the retriever
-from brain.retriever import get_verified_context 
+from brain.retriever import SkillValidator 
 
 # load environment variables
 load_dotenv()
@@ -44,31 +45,32 @@ def search_resume(query:str):
     accurate evidence.
     """
     # get relevent context 
-    docs = get_verified_context(query=query, vector_db=vector_db, rank_threshold=.7)
+    skill_validator  = SkillValidator()
+    docs = skill_validator.get_verified_context(query=query, vector_db=vector_db, rank_threshold=.7)
 
     if isinstance(docs, str):
         return docs 
 
     formatted_results = "\n\n".join([
-        f"[Relevance: {doc.metadata.get('reranked_score', 'N/A')}] \n{doc.page_content}"
+        f"[Relevance: {doc.metadata.get('rerank_score', 'N/A')}] \n{doc.page_content}"
     for doc in docs])
     
     return f"Verified Resume Evidence:\n{formatted_results}"
 
 tools = [search_resume]
 
-######## LLM setup
-# llm = ChatGoogleGenerativeAI(
-#     model = "gemini-3.1-pro-preview",
-#     temperature=0    
-# )
-from langchain_groq import ChatGroq
-
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
-    temperature=0.0,
-    max_retries=2
+##### LLM setup
+llm = ChatGoogleGenerativeAI(
+    model = "gemini-2.5-flash-lite",
+    temperature=0    
 )
+
+
+# llm = ChatGroq(
+#     model="openai/gpt-oss-120b",
+#     temperature=0.0,
+#     max_retries=2
+# )
 
 # Bind llm with the tool
 llm_with_tools = llm.bind_tools(tools=tools)
@@ -76,22 +78,24 @@ llm_with_tools = llm.bind_tools(tools=tools)
 ######## Defined the nodes
 def call_model(state: AgentState):
     """Reasoning node: Decides what information is needed."""
-    # system_prompt = (
-    #     "You are the Career Architect Agent. Your job is to analyze job descriptions "
-    #     "and find specific evidence in user's resume to support an application. "
-    #     "Use the 'search_resume' tool for every skill requirement. "
-    #     "Only claim a skill if the tool returns verified evidence with a high score."
-    # )
     system_prompt = (
-        """You are the Autonomous Career Architect. Your goal is to extract relevent skills from job descriptions then
-        query the users resume with the 'search_resume' tool to find evidence of extracted skills in their resume 
-        If you find evidence, explain how it fits. If you don't, be honest."""
+        """
+        You are the Autonomous Career Architect. Your goal is to extract essential skils from job descriptionsin a list then
+        query the user's resume with the list of skills using the 'search_resume' tool.\n
+        1. Extract skills.\n
+        2. Search for evidence.\n
+        3. After receiving tool results, provide a final technical assessment on how the evidence fit the required skills. If no evidence is found be honset.\n
+        4. If you see a 'Verified Resume Evidence' message, your only job is to refer to it to write the final assessment . Do not call the tool again.
+        DO NOT HALLUCINATE OR MAKE UP THINGS. ONLY REFER TO THE PROVIDED EVIDENCE. """
     )
 
-    messages  = [{"role":"system", "content":system_prompt}] + state["messages"]
+    sys_message = SystemMessage(content=system_prompt)
+    messages  = [sys_message] + state["messages"]
+    print(f"⚠️📲 LLm call :{llm.get_name(name="Orchestration LLM")}")
     response = llm_with_tools.invoke(messages)
+    
 
-    return {"messages":[response]}
+    return {"messages": [response]}
 
 
 ###### Define the graph
@@ -105,7 +109,6 @@ workflow.add_node("tools", ToolNode(tools))
 workflow.add_edge(START, "agent")
 workflow.add_conditional_edges("agent", tools_condition)
 workflow.add_edge("tools", "agent")
-# workflow.add_edge("agent", END)
 
 
 # complie
@@ -166,6 +169,12 @@ if __name__ == "__main__":
     inputs: AgentState = {"messages": messages, "verified_claims": []}
 
     for chunk in career_agent.stream(inputs, stream_mode="values"):
-        message = chunk["messages"][-1]
-        message.pretty_print()
+        if "messages" in chunk:
+            last_message = chunk["messages"][-1]
+
+            if isinstance(last_message, AIMessage) and not last_message.tool_calls :
+                print("<======================Final assesment====================>")
+                print(last_message.content)
+            else:
+                last_message.pretty_print()
  

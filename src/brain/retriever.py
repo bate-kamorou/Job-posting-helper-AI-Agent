@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import List
+from pydantic import BaseModel, Field
+from typing import List, Optional
 import re
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 # Implementation Query Expansion (The "HyDE" Strategy)
 
-# llm = ChatGoogleGenerativeAI(model="gemini-3.1-pro-preview",)
+# llm = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite")
 
 
 llm = ChatGroq(
@@ -19,7 +19,7 @@ llm = ChatGroq(
     temperature=0.0,
     max_retries=2
 )
-
+# ##========================query expansion========================
 class QueryVariation(BaseModel):
     queries : List[str]
 
@@ -32,6 +32,7 @@ def query_expansion(original_query:str, num_samples:int=2) -> list[str]:
     """
     print("<=======QUERY EXPANSION ======>")
 
+    print(f"⚠️📲 LLm call :{llm.get_name(name="Query expansion llm")}")
     llm_with_structured_output = llm.with_structured_output(schema=QueryVariation, method="json_schema")
 
     
@@ -48,79 +49,124 @@ def query_expansion(original_query:str, num_samples:int=2) -> list[str]:
 
     return query_variations
 
-def rerank_documents(query:str, documents:List[Document], threshold:float) -> List[Document]:
-    """
-    Use an LLM to score the retrieved chucks based on true meaning, not just vector distance
-    Args:
-        query: query to rank the retrieved doucments againts
-        documents: documents to be ranked 
-        thershold: threshold to atteint to be considered a vaild doucument
-    """
 
-    print("ℹ️ <=================== Reranking query===================>")
-    reranked_results = []
-    
-    for doc in documents:
-        prompt = f"""
-        On the scale of 0.0 to 1.0 , how relevant is this retrieved resume chunk to the query
-        Query: {query}
-        Resume chunk: {doc.page_content}
-        Return ONLY the numerical score (e.g., 0.80).
+# ================================ Reranking and llm Jugde ==================
+# llm output validation 
+class ResultsValidation(BaseModel):
+    score: float = Field(description="Relevance score from 0.0 to 1.0")
+    is_verified: bool = Field(description="True if this chunk definitively proves the skill")
+    reasoning: str = Field(description="Short explanation of why this chunk matches or fails")
+
+#  Batch result
+class BatchValidation(BaseModel):
+    results: list[ResultsValidation]
+
+
+class SkillValidator:
+    def __init__(self):
+        self.llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite").with_structured_output(BatchValidation)
+
+    def validate_chunks(self, query:str, documents:List[Document], threshold:float) -> List[Document]:
         """
-        response = str(llm.invoke(prompt).content).strip()
+        Use an LLM to judge and score the retrieved chucks based on true meaning, not just vector distance
+        Args:
+            query: query to judged and rank the retrieved doucments againts
+            documents: documents to be judged and ranked 
+            thershold: threshold to atteint to be considered a vaild doucument
+        """
+        
+        print("ℹ️ <=================== LLm Judge and Reranking ===================>")
+        # check if document exsist
+        if not documents:
+            return []
+        
+        # get the chunk text for the model to use 
+        chunks_text = "\n\n".join(f"CHUNK {i}: \n{doc}"for i, doc in enumerate(documents))
 
-        # Safe numerical extraction
-        score_match  = re.search(pattern=r"(\d+\.\d+|\d+)", string=response)
-        score = float(score_match.group(1) if score_match else 0.0)
+        print(f"ℹ️ =============>Chuncks Text feeded to the llm judge<===========\n {chunks_text}")
 
-        if score >= threshold:
-            doc.metadata["reranked_score"] = score
-            reranked_results.append(doc)
+        prompt =f""""
+            ACT AS: A Senior Technical Recruiter.
+            GOAL: Evaluate the following resume chunks against a specific skill requirement.
             
-    # sort by semantic score 
-    return sorted(reranked_results, key= lambda x : x.metadata["reranked_score"], reverse=True)
+            REQUIREMENT: {query}
+            
+            {chunks_text}
+            
+            For each CHUNK, determine:
+            1. score: A relevance score (0.0 - 1.0).
+            2. is_verified: Whether it provides 'verified' evidence (True/False).
+            3. reason: A brief reason.
+            
+            Don't make up things, always refer to the provieded document to validate or dissapprove nothing else.
+                """
+        
+        print(f"⚠️📲 LLm call :{llm.get_name(name="Judge LLm")} ")
+        batch_llm_response = self.llm.invoke(prompt)
 
-# Retrival orchestrator
-def get_verified_context(query:str, vector_db, k:int=4, rank_threshold:float=.8):
-    """"
-    Full retrieval pipeline : Expand -> Retrieve -> De-duplicate -> Rerank -> Return
-    Args:
-        query: query to run the retrieval pipeline on
-        vector_db: the vector store to retrieve the docs from
-        k: number of docs to retrieve for the given query
-        rank_threshold: threshold to atteint to be considered a vaild doucument
-    """
-    print("================== Runing the Full retrieval pipeline========================")
-    # query expansion
-    expanded_queries = query_expansion(query, num_samples=2)
+        print(f"ℹ️ ===============>LLm output result Documents before reranking<=========\n{batch_llm_response} ")
 
-    # Aggregation and De-duplication
-    raw_docs = []
-    seen_contents = set()
-    unique_docs = []
-    
-    for query in expanded_queries:
-        # vector search 
-        results = vector_db.similarity_search(query, k=k)
-        raw_docs.extend(results)
+        verified_docs = [] 
+        for i, result in enumerate(batch_llm_response.results): # type:ignore
+            # attache the llm judge decision to metadata
+            doc = documents[i]
+            doc.metadata["rerank_score"] = result.score
+            doc.metadata["is_verified"] = result.is_verified
+            doc.metadata["judge_reason"] = result.reasoning
 
-    for doc in raw_docs:
-        if doc.page_content not in seen_contents:
-            unique_docs.append(doc)
-            seen_contents.add(doc.page_content)
-    print(f"ℹ️ Found {len(unique_docs)} unique chunks. Proceeding to Rerank...")
+            # The gate : only pass docs that are verified and attenit the threshold
+            if result.is_verified and result.score >= threshold:
+                verified_docs.append(doc)
+            
+        print(f"ℹ️ =============>Final Verified Doucuments<==============\n{verified_docs}")
 
-    # retrieval reranking 
-    final_context = rerank_documents(query=query, documents=unique_docs, threshold=rank_threshold)
+        return sorted(verified_docs, key=lambda x  : x.metadata["rerank_score"], reverse=True )
 
-    # print(f"®️®️®️®️®️ Raw doc \n{raw_docs}")
-    # print(f"⚠️⚠️⚠️⚠️⚠️ unique doc \n{unique_docs}")
-    # print(f"🗃️🗃️🗃️🗃️🗃️ seen content doc \n{seen_contents}")
-    if not final_context:
-        print(f"❌❌❌ MONITORING: No context passed the {rank_threshold} semantic threshold")
-        return "No high-confidence evidence found in resume."
+     
 
-    return final_context
+    # Retrival orchestrator
+    def get_verified_context(self, query:str, vector_db, k:int=4, rank_threshold:float=.7):
+        """"
+        Full retrieval pipeline : Expand -> Retrieve -> De-duplicate -> Rerank -> Return
+        Args:
+            query: query to run the retrieval pipeline on
+            vector_db: the vector store to retrieve the docs from
+            k: number of docs to retrieve for the given query
+            rank_threshold: threshold to atteint to be considered a vaild doucument
+        """
+        print("ℹ️ <================== Runing the Full retrieval pipeline========================>")
+        # query expansion
+        expanded_queries = query_expansion(query, num_samples=2)
+
+        # Aggregation and De-duplication
+        raw_docs = []
+        seen_contents = set()
+        unique_docs = []
+        
+        for query in expanded_queries:
+            # vector search 
+            results = vector_db.similarity_search(query, k=k)
+            raw_docs.extend(results)
+        print(f"ℹ️ <========== Retrived {len(raw_docs)} raw chunks before Reranking...===========>\n")
+        
+
+        for doc in raw_docs:
+            if doc.page_content not in seen_contents:
+                unique_docs.append(doc)
+                seen_contents.add(doc.page_content)
+        print(f"ℹ️ <========== Found {len(unique_docs)} unique chunks. Proceeding to Rerank...===========>\n")
+
+        # retrieval reranking 
+        final_context = self.validate_chunks(query=query, documents=unique_docs, threshold=rank_threshold)
+
+        # print(f"®️®️®️®️®️ Raw doc \n{raw_docs}")
+        # print(f"⚠️⚠️⚠️⚠️⚠️ unique doc \n{unique_docs}")
+        # print(f"🗃️🗃️🗃️🗃️🗃️ seen content doc \n{seen_contents}")
+        if not final_context:
+            print(f"❌❌❌ MONITORING: No context passed the {rank_threshold} semantic threshold")
+            return "No high-confidence evidence found in resume."
+
+        return final_context
 
 if __name__ == "__main__":
 
@@ -138,7 +184,9 @@ if __name__ == "__main__":
     test_queries = "Certifications"
 
     # run pipeline
-    verified_context = get_verified_context(
+    # instantiate the class
+    tech_role = SkillValidator()
+    verified_context = tech_role.get_verified_context(
                                             query=test_queries,
                                             vector_db=vector_db,
                                             k=2,
@@ -146,7 +194,7 @@ if __name__ == "__main__":
     
     print("\n--- FINAL VERIFIED CHUNKS ---")
     for doc in verified_context:
-        print(f"[Score: {doc.metadata['reranked_score']}] {doc.page_content[:100]}...") #type:ignore
+        print(f"[Score: {doc.metadata['rerank_score']}] {doc.page_content[:100]}...") #type:ignore
 
     # print(f"✅✅✅✅ verified context: \n{verified_context}")
 
@@ -162,7 +210,7 @@ if __name__ == "__main__":
 
     ##################################### <Semantic search> #################
    
-    # querying_result = rerank_documents(queries=,
+    # querying_result = validate_chunks(queries=,
     #                                 vector_db=vector_db ,
     #                                 k=3, 
     #                                 threshold=.7)
