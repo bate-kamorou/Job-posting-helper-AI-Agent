@@ -17,8 +17,6 @@ class ResumeCleaner:
         """High fidelity text extraction.
         Args:
             pdf_path: path to pdf to be parsed
-        
-        Return: text
         """
 
         text = ""
@@ -36,7 +34,6 @@ class ResumeCleaner:
 
         Args:
             text: raw text to be parsed
-        Return: str
         """
         # Remove html and Xml tags
         text = BeautifulSoup(text, "html.parser").get_text()

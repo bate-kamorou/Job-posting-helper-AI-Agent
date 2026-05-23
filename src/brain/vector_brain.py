@@ -21,7 +21,7 @@ if google_api_key:
 else:
     ("error api key not found")
 
-PERSIST_DIR  = "./chroma_db_5"
+PERSIST_DIR  = "./chroma_db"
 
 class Vector_Brain:
     """
@@ -32,20 +32,23 @@ class Vector_Brain:
     def  __init__(self, persist_directory:str=PERSIST_DIR) -> None:
         self.embeddings  = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
         self.persist_dir = persist_directory
+
+        # initializing and parameterize the text splitter
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=500,
             chunk_overlap=100,
             separators=["\n\n", "\n", ".", " "]
             )
-        # self.text_splitter = SemanticChunker(embeddings=self.embeddings,
-        #                                      breakpoint_threshold_type="percentile")
-        # load the vector_db
+        # self.text_splitter = SemanticChunker(embeddings=self.embeddings,   
+        #                                 breakpoint_threshold_type="percentile")
+
+        ##### load the vector_db
         self.vector_db = Chroma(
             persist_directory=self.persist_dir,
             embedding_function=self.embeddings
         )
     
-    def process_and_store(self, cleaned_text:str, source_name:str="Resume" , type:str="career_history") :
+    def process_and_store(self, cleaned_text:str, source_name:str="Resume" , type:str="career_history") -> Chroma :
         """
         Chunk text sementically and store it with high - fidelity metadata
 
@@ -55,12 +58,13 @@ class Vector_Brain:
             type:  reference type of the source data
 
         """
-        # Break the data into chunks 
+        # Break the  cleaned data into chunks using the initialized text splitter 
         chunks  = self.text_splitter.create_documents([cleaned_text])
         print("ℹ️<======================Chunks created==========================>")
         
-        # time 
+        # Add time to metadata
         update_time = datetime.now().strftime("%Y-%m-%d %H:%M")
+
         # Add matadatas  for explainability
         for id , doc in enumerate(chunks):
             doc.metadata = {
@@ -71,7 +75,7 @@ class Vector_Brain:
             }
         print("ℹ️ <==================Matadata added=======================>")
 
-        # create/update embedding to presistent vector store
+        # create/update embedding to a presistent vector store
         self.vector_db = Chroma.from_documents(
             documents=chunks,
             persist_directory=self.persist_dir,

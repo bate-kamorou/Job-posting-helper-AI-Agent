@@ -1,14 +1,16 @@
-# imports
-import os 
 from dotenv import load_dotenv
 from typing import Annotated, TypedDict, List
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
+from langchain_cerebras import ChatCerebras
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from langchain_core.tools import tool
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, END, START
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 # import vector brain
 from pathlib import Path
@@ -46,7 +48,7 @@ def search_resume(query:str):
     """
     # get relevent context 
     skill_validator  = SkillValidator()
-    docs = skill_validator.get_verified_context(query=query, vector_db=vector_db, rank_threshold=.7)
+    docs = skill_validator.get_verified_context(query=query, vector_db=vector_db, rank_threshold=.5)
 
     if isinstance(docs, str):
         return docs 
@@ -72,20 +74,28 @@ llm = ChatGoogleGenerativeAI(
 #     max_retries=2
 # )
 
+
+# llm = ChatCerebras(
+#     model="zai-glm-4.7", 
+#     temperature=0.0,
+
+# )
 # Bind llm with the tool
 llm_with_tools = llm.bind_tools(tools=tools)
 
-######## Defined the nodes
+######## Search Resume the node
 def call_model(state: AgentState):
     """Reasoning node: Decides what information is needed."""
+
     system_prompt = (
         """
-        You are the Autonomous Career Architect. Your goal is to extract essential skils from job descriptionsin a list then
+        You are the Autonomous Career Architect. Your goal is to extract in a list essential skills from a job descriptions then
         query the user's resume with the list of skills using the 'search_resume' tool.\n
         1. Extract skills.\n
         2. Search for evidence.\n
         3. After receiving tool results, provide a final technical assessment on how the evidence fit the required skills. If no evidence is found be honset.\n
         4. If you see a 'Verified Resume Evidence' message, your only job is to refer to it to write the final assessment . Do not call the tool again.
+        5. Your final technical assessment summary will be automatically handed over to our 'Professional Writer' node to draft the application cover letter.
         DO NOT HALLUCINATE OR MAKE UP THINGS. ONLY REFER TO THE PROVIDED EVIDENCE. """
     )
 
@@ -98,83 +108,112 @@ def call_model(state: AgentState):
     return {"messages": [response]}
 
 
+############ Drafting logic
+
+Writer_llm =  ChatGoogleGenerativeAI(
+    model = "gemini-2.5-flash-lite",
+    temperature=.7   
+)
+
+###### Drafting node
+def drafting_node(state:AgentState):
+    """Takes the verified evidence analysis and draft a tailored cover letter"""
+
+    # Get the final message that contains the final technical assesement content
+    analysis = state["messages"][-1].content
+
+    # construct the writer instruction prompt
+    prompt = f"""
+    ACT AS: An Expert Technical Career Coach.
+    INPUT: A technical match assessment between a candidate and a job.
+    ASSESSMENT DATA:
+    {analysis}
+    TASK:
+    Draft a high-conversion, professional Cover Letter (max 300 words).
+    - Use a 'Show, Don't Tell' approach.
+    - Reference the SPECIFIC verified evidence (e.g., mention the Google AI Agent Intensive).
+    - Maintain a confident, engineering-focused tone.
+    - Address the 'Nice-to-haves' honestly but with a growth mindset.
+    """
+
+    draft = Writer_llm.invoke([HumanMessage(content=prompt)])
+
+    # append the draft to the messages
+
+    return {"messages":[draft]}
+
+
+#################### Adding persistante memory 
+#### setup db 
+memory_connector_db = sqlite3.connect("career_architect.db", check_same_thread=False)
+memory = SqliteSaver(memory_connector_db)
+
+
 ###### Define the graph
 workflow = StateGraph(AgentState)
 
 # Add nodes
 workflow.add_node("agent", call_model)
 workflow.add_node("tools", ToolNode(tools))
+#add drafting node
+workflow.add_node("drafter", drafting_node)
 
 # Build Edges
 workflow.add_edge(START, "agent")
-workflow.add_conditional_edges("agent", tools_condition)
+workflow.add_conditional_edges(
+    "agent", tools_condition,
+    {
+        "tools": "tools",   # if tool call exsist go to tool call
+        "__end__": "drafter"# if no tool call go to drafter
+    }
+    )
 workflow.add_edge("tools", "agent")
+# workflow.add_edge("agent", "drafter")
+workflow.add_edge("drafter", END)
 
 
 # complie
-career_agent = workflow.compile()
+career_agent = workflow.compile(
+    checkpointer=memory,
+    interrupt_before=["drafter"]
+)
 
 if __name__ == "__main__":
 
-    job_post = """Work at AI Digest
-        We're hiring a Member of Technical Staff to help us build and study the AI Village.
+    with open("data/jobs-descriptions.txt", "r") as job_description:
+        job_post = job_description.read()
 
-        The position is remote, and the salary range is ~$150-200k.
-
-        To express interest, you can fill this form. If you have questions, feel free to get in touch.
-
-        About AI Digest
-        We build interactive AI demos and explainers to help make sense of the future. We're a team of three.
-
-        Our primary project is AI Village: we give frontier AI agents a computer, put them in a group chat, and run them on long-term open-ended goals like "Choose a charity and raise as much money as you can for it." The whole thing is livestreamed and runs for four hours a day.
-
-        See Daniel Kokotajlo's pitch for the AI Village and the Village blog for more info.
-
-        We're hiring an additional member of technical staff to help us scale up the Village, demonstrate the frontier of long-horizon agentic capabilities, and study the behaviour of models to surface insights about current and future capabilities, behaviours, and emergent dynamics.
-
-        About you
-        We're looking for someone who is:
-        Generally very competent
-
-        A great engineer – ideally is a strong web dev, has worked with LLMs some and ideally would bring good judgement on how best to elicit agentic capabilities
-
-        Has or could quickly develop good judgment on what’s important for how AI goes, especially with respect to the village
-
-        Has good epistemics – fits with an org culture of trying to figure out what’s true while moving fast
-
-        Action-oriented – down to do lots of things even if outside your previous wheelhouse, with a bias for action. Once you settle in, you'll likely work fairly independently and with little code review/oversight
-
-        Super interested in AI!
-
-        Optional nice-to-haves
-        It'd be useful to know if these apply to you:
-
-        Cares deeply about AI going well
-
-        Good at designing + building great UX (if so, you could do this for the village and other AI Digest demos)
-
-        Thinks ASI within a decade is plausible and that the impacts will be transformative and potentially negative
-
-        Good writer (if so, you could flex into writing Village blogposts, or future AI Digest explainers)
-
-        Existing large audience, e.g. on social media (if so, you could help with that)
-
-        If this sounds like you, please fill out the form and we'll get back to you soon!
-
-    """
-
-   
     content = f"Analyze this job and match my skills: {job_post}"
     messages: List[BaseMessage] = [HumanMessage(content=content)]
     inputs: AgentState = {"messages": messages, "verified_claims": []}
 
-    for chunk in career_agent.stream(inputs, stream_mode="values"):
-        if "messages" in chunk:
-            last_message = chunk["messages"][-1]
+    # Running with persistence
+    # a unique thread_id represents one job application session
+    config_dict = {"configurable": {"thread_id": "F-Bridge-Africa"}}
+    config  = RunnableConfig(configurable=config_dict["configurable"])
 
-            if isinstance(last_message, AIMessage) and not last_message.tool_calls :
-                print("<======================Final assesment====================>")
-                print(last_message.content)
-            else:
-                last_message.pretty_print()
- 
+    # STEP 1 :Run the analysis
+    print("🚀🚀🚀 <------------------------- Starting Analysis.... ----------------------------->")
+    for event in career_agent.stream(input=inputs, config=config, stream_mode="values"):
+        # The agent will run the analysis then stop when it hit's the drafter node
+        pass
+
+    # STEP 2: Human gate
+    # You can now inspect state["messages"] to see the technical match.
+    # In a real app, this would be a "Review" screen in Streamlit.
+    
+    # Ask  for Human approval before proceeding 
+    user_approval = input("\n✅ Evidence found. Proceed to drafting? (y/n): ")
+
+    # Check if approved or not
+    if user_approval.lower() == "y":
+        # --- STEP 3: Resume the graph ---
+        print("✍️ <--------------------- Drafting high-impact letter... ----------------------------->")
+        for event in career_agent.stream(None, config, stream_mode="values"):
+            if "messages" in event:
+                last_message = event["messages"][-1]
+
+                if isinstance(last_message, AIMessage) and not last_message.tool_calls :
+                    print("\n\n", last_message.content) 
+    else:
+        print("🚩🚩🚩 USER DIDN'T APPROVE THE ANALYSIS AFTER VERIFICATIONS OF THE EVIDENCE, COVER LETTER IS NOT DRAFTED")

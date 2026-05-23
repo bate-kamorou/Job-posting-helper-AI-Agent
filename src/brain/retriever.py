@@ -9,16 +9,15 @@ from dotenv import load_dotenv
 
 
 load_dotenv()
-# Implementation Query Expansion (The "HyDE" Strategy)
+###### Implementation Query Expansion (The "HyDE" Strategy)
 
-# llm = ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite")
+llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
 
-
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
-    temperature=0.0,
-    max_retries=2
-)
+# llm = ChatGroq(
+#     model="openai/gpt-oss-120b",
+#     temperature=0.0,
+#     max_retries=2
+# )
 # ##========================query expansion========================
 class QueryVariation(BaseModel):
     queries : List[str]
@@ -32,16 +31,20 @@ def query_expansion(original_query:str, num_samples:int=2) -> list[str]:
     """
     print("<=======QUERY EXPANSION ======>")
 
-    print(f"⚠️📲 LLm call :{llm.get_name(name="Query expansion llm")}")
+    print(f"⚠️📲 LLm call :{llm.get_name(name="Query expansion llm Call")}")
+
+    # initialize the llm to have a structured output 
     llm_with_structured_output = llm.with_structured_output(schema=QueryVariation, method="json_schema")
 
-    
     prompt = f"""
-        Generate {num_samples} differentes variations of this career-related query to help retrieve relevent resume sections
-        original query: {original_query}. 
+        Generate {num_samples} differentes variations of this career-related query to help 
+        retrieve relevent resume sections form this original query: {original_query}. 
         """
+    
     llm_output = llm_with_structured_output.invoke(prompt)
+
     query_variations = llm_output.queries #type:ignore
+
     # append the original query to the list of queries
     query_variations.append(original_query)
 
@@ -64,15 +67,15 @@ class BatchValidation(BaseModel):
 
 class SkillValidator:
     def __init__(self):
-        self.llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite").with_structured_output(BatchValidation)
+        self.llm = llm.with_structured_output(schema=BatchValidation)
 
     def validate_chunks(self, query:str, documents:List[Document], threshold:float) -> List[Document]:
         """
         Use an LLM to judge and score the retrieved chucks based on true meaning, not just vector distance
         Args:
-            query: query to judged and rank the retrieved doucments againts
+            query: query to judged and rank the retrieved documents againts
             documents: documents to be judged and ranked 
-            thershold: threshold to atteint to be considered a vaild doucument
+            thershold: score to be atteint by a doucument to be considered a vaild doucument
         """
         
         print("ℹ️ <=================== LLm Judge and Reranking ===================>")
@@ -83,7 +86,7 @@ class SkillValidator:
         # get the chunk text for the model to use 
         chunks_text = "\n\n".join(f"CHUNK {i}: \n{doc}"for i, doc in enumerate(documents))
 
-        print(f"ℹ️ =============>Chuncks Text feeded to the llm judge<===========\n {chunks_text}")
+        print(f"ℹ️ =============>Chuncks Text feed to the llm judge<===========\n {chunks_text}")
 
         prompt =f""""
             ACT AS: A Senior Technical Recruiter.
@@ -101,7 +104,8 @@ class SkillValidator:
             Don't make up things, always refer to the provieded document to validate or dissapprove nothing else.
                 """
         
-        print(f"⚠️📲 LLm call :{llm.get_name(name="Judge LLm")} ")
+        print(f"⚠️📲 LLm call :{llm.get_name(name="Judge LLm call")} ")
+
         batch_llm_response = self.llm.invoke(prompt)
 
         print(f"ℹ️ ===============>LLm output result Documents before reranking<=========\n{batch_llm_response} ")
@@ -134,7 +138,7 @@ class SkillValidator:
             k: number of docs to retrieve for the given query
             rank_threshold: threshold to atteint to be considered a vaild doucument
         """
-        print("ℹ️ <================== Runing the Full retrieval pipeline========================>")
+        print("ℹ️ <================== Running the Full retrieval pipeline========================>")
         # query expansion
         expanded_queries = query_expansion(query, num_samples=2)
 
@@ -146,6 +150,7 @@ class SkillValidator:
         for query in expanded_queries:
             # vector search 
             results = vector_db.similarity_search(query, k=k)
+            # extend here iterates through each  result list then add each item to the raw docs 
             raw_docs.extend(results)
         print(f"ℹ️ <========== Retrived {len(raw_docs)} raw chunks before Reranking...===========>\n")
         
