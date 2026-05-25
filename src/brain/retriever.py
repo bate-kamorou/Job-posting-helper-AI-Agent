@@ -113,6 +113,11 @@ class SkillValidator:
         verified_docs = [] 
         for i, result in enumerate(batch_llm_response.results): # type:ignore
             # attache the llm judge decision to metadata
+            # Add bounds checking to prevent IndexError
+            if i >= len(documents):
+                print(f"⚠️ Warning: LLM returned more results ({len(batch_llm_response.results )}) than documents ({len(documents)}). Skipping extra results.") #type:ignore
+                break
+            
             doc = documents[i]
             doc.metadata["rerank_score"] = result.score
             doc.metadata["is_verified"] = result.is_verified

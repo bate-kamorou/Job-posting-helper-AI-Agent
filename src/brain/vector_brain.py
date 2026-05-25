@@ -82,7 +82,7 @@ class Vector_Brain:
             embedding=self.embeddings
         )
 
-        print("ℹ️ <======================vector created ===================>")
+        print("ℹ️ <======================Vector  store created ===================>")
 
         return self.vector_db
     

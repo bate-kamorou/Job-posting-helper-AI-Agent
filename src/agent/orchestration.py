@@ -36,7 +36,7 @@ class AgentState(TypedDict):
 
 ########## Create the tools
 # Inintialize the vector brain
-brain = Vector_Brain()
+brain = Vector_Brain("./chroma_db_3")
 vector_db = brain.get_vector_db()
 
 @tool
