@@ -2,369 +2,273 @@ import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 from src.agent.orchestration import career_agent, AgentState
-from langgraph.checkpoint.sqlite import SqliteSaver
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, ToolMessage
-from typing import List
+from langchain_core.messages import  HumanMessage, AIMessage, ToolMessage 
 import re
 from langchain_core.runnables import RunnableConfig
-import sqlite3
+import uuid
+from src.brain.vector_brain import Vector_Brain
 
 
-############### page configuration
-# st.set_page_config(page_title="Career Architect Ai", page_icon="🤖🧑‍🏭")
+# ==========================================
+# MULTI-TENANT CONFIGURATION & CORE ENGINE
+# ==========================================
+st.set_page_config(page_title="Career Architect AI Engine", page_icon="💼", layout="wide")
+st.title("💼 Career Helper AI Agent")
+st.markdown("An end-to-end multi-agent system executing query expansion, semantic verification, and human-in-the-loop chat refinement.")
 
-# # give the page a title
-# st.title("🤖 Autonomous Career Architect")
-
-# # Initialise the state of the agent
-# if "thread_id" not in st.session_state:
-#     st.session_state.thread_id = "job_app_1"
-
-# if "config" not in st.session_state:
-#     st.session_state.config = {"configurable": {"thread_id":st.session_state.thread_id}}
-
-# job_post = st.text_area(label="Paste Job Description Here...", height=200)
-# analyse_btn  = st.button("Analyse & Search Evidence")
-
-# # extract score for visualization
-# def get_match_data(messages):
-#     """Extract relevance score from tool messages in history."""
-#     score = []
-#     for message in messages:
-#         if hasattr(message, "content") and "Verified Resume Evidence:" in message.content:
-#             # parse to pull relevence scores from the tool output
-#             matches = re.findall(r"Relevance: ([\d.]+)", message.content)
-#             for match in matches:
-#                 score.append(float(match))
-#     return score
-
-# if analyse_btn and job_post:
-#     with st.spinner(text="Brain is analysing and reranking...", show_time=True):
-#         messages : List[BaseMessage] = [HumanMessage(content=f"Analyze this:{job_post}")]
-#         inputs: AgentState = {"messages": messages, "verified_claims": []}
-
-#         for event in career_agent.stream(inputs, st.session_state.config,stream_mode="values"):
-#             pass
-#         st.success("<------- Analysis completed-------->")
-
-# # Display Findings & Visualization
-# state = career_agent.get_state(st.session_state.config)
-# messages = state.values.get("messages", [])
-
-# if messages:
-#     last_message = messages[-1]
-
-#     if last_message.content and not  hasattr (last_message, "tool_calls"):
-#         st.info("### Technical Match Summary")
-#         st.write(last_message.content)
-
-#         # Visualization Logic
-#         scores  = get_match_data(messages=messages)
-#         if scores:
-#             st.subheader("📊 Skills Match Confidence")
-#             df = pd.DataFrame({"Matche Score":scores})
-#             st.bar_chart(df)
-#             st.caption("Higher scores indicate stronger verified evidence found in your resume.")
-
-
-#         # Human Gate
-#         if st.button("✅ Approve & Draft Cover Letter"):
-#            with st.spinner("Writing professional cover letter..."):
-#                for event in career_agent.stream(None, st.session_state.config, stream_mode="values"):
-#                    pass
-#                final_state = career_agent.get_state(st.session_state.config)
-#                draft = final_state.values["messages"][-1]
-#                st.success("Draft Generated!")
-#                st.text_area("Final Cover Letter", value=draft, height=400)
-
-#######################################333
- 
-
-# from orchestration import career_agent 
-
-# st.set_page_config(page_title="Career Architect AI", page_icon="🤖", layout="wide")
-
-# st.title("🤖 Autonomous Career Architect")
-# st.markdown("Paste a job description below to verify your skills and build your application.")
-
-# # 1. Initialize Persistent Session States
-# if "thread_id" not in st.session_state:
-#     st.session_state.thread_id = "knowbridge_institute_001" # Unique ID per application thread
-# if "config" not in st.session_state:
-#     st.session_state.config = RunnableConfig(configurable={"thread_id": st.session_state.thread_id})
-# if "graph_paused" not in st.session_state:
-#     st.session_state.graph_paused = False
-
-# # thread_id = "knowbridge_institute_001"
-# # config_dict = {"configurable": {"thread_id": thread_id}}
-# # st.session_state.config  = RunnableConfig(configurable=config_dict["configurable"])
-
-# # Helper function to extract scores from history
-# def get_match_data(messages):
-#     scores = []
-#     for msg in messages:
-#         if hasattr(msg, "content") and "Verified Resume Evidence:" in msg.content:
-#             matches = re.findall(r"Relevance: ([\d.]+)", msg.content)
-#             for m in matches:
-#                 scores.append(float(m))
-#     return scores
-
-# # 2. Main Layout Split
-# col1, col2 = st.columns([1, 1])
-
-# with col1:
-#     st.subheader("📋 Job Posting")
-#     job_post = st.text_area("Paste Job Requirements Here", height=350)
-#     analyze_btn = st.button("🔍 Step 1: Run Verification Engine", use_container_width=True)
-
-# # 3. Step 1: Trigger the Analysis Loop
-# if analyze_btn and job_post:
-#     st.session_state.graph_paused = False # Reset state for a new run
-    
-#     with st.spinner("Analyzing requirements and searching vector database..."):
-#         inputs:AgentState = {"messages": [HumanMessage(content=f"Analyze this job and match my skills: {job_post}")], "verified_claims": []}
-        
-#         # This will run until it hits the interrupt_before=["drafter"] point
-#         for event in career_agent.stream(inputs, st.session_state.config, stream_mode="values"):
-#             pass
-        
-#         st.session_state.graph_paused = True
-#         st.rerun() # Refresh UI to show the results and the approval gate
-
-# # 4. Step 2: Handle the Interrupted State (The Human Gate)
-# if st.session_state.graph_paused:
-#     # Fetch the current state from the database checkpointer
-#     current_state = career_agent.get_state(st.session_state.config)
-#     messages = current_state.values.get("messages", [])
-    
-#     if messages:
-#         # Find the last message from the agent (which contains the Technical Match Analysis)
-#         last_ai_message = next((m for m in reversed(messages) if isinstance(m, AIMessage) and not m.tool_calls), None)
-        
-#         with col2:
-#             st.subheader("📊 Match Evidence & Human Gate")
-            
-#             # Show Chart
-#             scores = get_match_data(messages)
-#             if scores:
-#                 df = pd.DataFrame({'Match Confidence': scores})
-#                 st.bar_chart(df)
-            
-#             # Show Text Analysis
-#             if last_ai_message:
-#                 with st.expander("📄 View Detailed Technical Match Summary", expanded=True):
-#                     st.markdown(last_ai_message.content)
-            
-#             st.warning("🚨 **Graph Interrupted:** Review the evidence above before generating application assets.")
-            
-#             # The Gate Button
-#             approve_btn = st.button("✅ Step 2: Approve & Draft Cover Letter", type="primary", use_container_width=True)
-            
-#             if approve_btn:
-#                 with st.spinner("Resuming graph... Writing professional cover letter..."):
-#                     # Resuming the graph: Pass None as input, LangGraph pulls the state from SqliteSaver
-#                     for event in career_agent.stream(None, st.session_state.config, stream_mode="values"):
-#                         pass
-                    
-#                     st.session_state.graph_paused = False # Graph finished successfully
-#                     st.rerun()
-
-# # 5. Step 3: Show Final Artifacts if Graph Completed Entirely
-# current_state = career_agent.get_state(st.session_state.config)
-# messages = current_state.values.get("messages", [])
-
-# if messages and not st.session_state.graph_paused:
-#     # If the last message is from the agent and we are not paused, it's the Cover Letter!
-#     final_message = messages[-1]
-#     if isinstance(final_message, AIMessage) and not final_message.tool_calls:
-#         # Check if this is the final draft (should not contain the technical table text)
-#         if "Technical Match" not in final_message.content and len(messages) > 3:
-#             st.success("🎉 Tailored Cover Letter Successfully Engineered!")
-#             st.text_area("Generated Cover Letter", value=final_message.content, height=450)
-
-############################################
-
-# import streamlit as st
-# import pandas as pd
-# import re
-# import matplotlib.pyplot as plt
-# import sqlite3
-# from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-# from orchestration import career_agent
-
-st.set_page_config(page_title="Career Architect AI", page_icon="🤖", layout="wide")
-
-st.title("🤖 Autonomous Career Architect")
-st.markdown("Verify your skills, visualize job alignment, and generate tailored application assets.")
-
-# 1. Initialize Session States
+# Initialize core variables that are presisted across state refreshes
 if "thread_id" not in st.session_state:
-    st.session_state.thread_id = "knowbridge_institute_001"
+    st.session_state.thread_id = f"session-{uuid.uuid4().hex[:8]}"
 if "config" not in st.session_state:
     st.session_state.config = RunnableConfig({"configurable": {"thread_id": st.session_state.thread_id}})
 if "graph_paused" not in st.session_state:
     st.session_state.graph_paused = False
+if "resume_processed" not in st.session_state:
+    st.session_state.resume_processed = False
+if "session_index" not in  st.session_state:
+    st.session_state.session_index = 0 
 
-# Improved Robust Parser to extract query names and relevance scores
-def get_match_dataframe(messages):
+# Intialize the brain to a unique thread it to evite data leakeage
+vector_brain = Vector_Brain(persist_directory="vector-stores/"+ st.session_state.thread_id + "-db")
+
+# Workspace Hard-Reset Utility
+def clear_workspace():
+    """Wipes session targets and components cleanly by modifying keys."""
+
+    st.session_state.thread_id = f"session-{uuid.uuid4().hex[:8]}"
+    st.session_state.config = RunnableConfig({"configurable": {"thread_id": st.session_state.thread_id}})
+    st.session_state.graph_paused = False
+    st.session_state.resume_processed = False
+    st.session_state.session_index =+ 1
+    print("✅ WORKSPACE SUCCESSFULLY CLEARED")
+
+# Safe text extraction
+def extract_text_content(content) -> str:
     """
-    Parses the tool message history to build a clean DataFrame 
-    mapping searched skills to their match relevance score.
+    Safely extract plain text from Langchain message contents.
+    Handel both legacy raw string and modern block-structured formats
+    (list of dicts returned by advanced multimodel/multiturn  APIs)
     """
-    data = []
-    current_query = "Unknown Skill"
+
+    if isinstance(content, str):
+        return content
     
+    if isinstance(content, list):
+        text_blocks = []
+        for block in content:
+            if isinstance(block, dict):
+                if "text" in block:
+                    text_blocks.append(block["text"])
+                if "content" in block:
+                    text_blocks.append(block["content"])
+            elif isinstance(block , str):
+                text_blocks.append(block)
+        return "".join(text_blocks).strip()
+    
+    return str(content) if content is not None else ""
+            
+
+# Parser to map search queries to match matrix numbers
+def get_match_dataframe(messages):
+    data = []
+    current_query = "Target Matrix Core"
     for msg in messages:
-        # Check tool execution queries to grab the skills searched
         if isinstance(msg, AIMessage) and msg.tool_calls:
             for tc in msg.tool_calls:
                 if tc.get("name") == "search_resume":
                     current_query = tc.get("args", {}).get("query", "Skill")
-                    # Clean up long queries for visual presentation
-                    if len(current_query) > 30:
-                        current_query = current_query[:27] + "..."
-                        
-        # Check the tool outputs for the actual scores returned
-        if isinstance(msg, ToolMessage) or (hasattr(msg, "content") and "Verified Resume Evidence:" in msg.content):
-            content = msg.content
-            # Regex to search for '[Relevance: 0.85]' or similar
-            relevance_scores = [float(s) for s in re.findall(r"Relevance:\s*([\d.]+)", str(content))]
-            if relevance_scores:
-                # Take the highest matching score found for this specific query
-                max_score = max(relevance_scores)
-                data.append({"Skill / Requirement": current_query, "Match Confidence": max_score})
-            else:
-                # If tool returned no high-confidence evidence
-                if "No high-confidence" in content or "No specific evidence" in content:
-                    data.append({"Skill / Requirement": current_query, "Match Confidence": 0.0})
-                    
-    return pd.DataFrame(data)
+                    if len(current_query) > 35: current_query = current_query[:32] + "..."
+        if isinstance(msg, ToolMessage) or (hasattr(msg, "content") and msg.content and "Verified Resume" in msg.content):
+            content =  extract_text_content(msg.content) # msg.content if isinstance(msg.content, str) else str(msg.content)
+            scores = [float(s) for s in re.findall(r"(?:relevance|score)[:\s]*([\d.]+)", content, re.IGNORECASE)]
+            if scores:
+                data.append({"Skill / Requirement": current_query, "Match Confidence": max(scores)})
+            elif "No specific evidenced" in content:
+                data.append({"Skill / Requirement": current_query, "Match Confidence": 0.0})
+    if not data: return pd.DataFrame(columns=["Skill / Requirement", "Match Confidence"])
+    return pd.DataFrame(data).groupby("Skill / Requirement", as_index=False)["Match Confidence"].max()
 
-# 2. Main Layout
-col1, col2 = st.columns([1, 1])
 
+# ==========================================
+# DASHBOARD INTERFACE LAYOUT
+# ==========================================
+col1, col2 = st.columns([2, 3])
+
+# --- LEFT MODULE: USER DATA & JOB POST CAPTURE ---
 with col1:
-    st.subheader("📋 Job Posting")
-    job_post = st.text_area("Paste Job Requirements Here (French or English)", height=350)
-    analyze_btn = st.button("🔍 Step 1: Run Verification Engine", use_container_width=True)
-
-# 3. Step 1 Action: Trigger the Analysis
-if analyze_btn and job_post:
-    st.session_state.graph_paused = False
+    st.subheader("📁 1. Candidate Context")
+    uploaded_file = st.file_uploader("Upload your CV / Resume (PDF, TXT)", 
+                                     type=["txt","pdf"], 
+                                     key=f"uploader_{st.session_state.session_index}")
     
-    with st.spinner("Analyzing requirements and searching vector database..."):
-        inputs:AgentState = {
-            "messages": [HumanMessage(content=f"Analyze this job and match my skills: {job_post}")], 
-            "verified_claims": []
-        }
-        
-        # Run until the interrupt block before 'drafter'
-        for event in career_agent.stream(inputs, st.session_state.config, stream_mode="values"):
-            pass
-        
-        st.session_state.graph_paused = True
-        st.rerun()
-
-# 4. Step 2: Handle Interrupted State (The Human Gate)
-if st.session_state.graph_paused:
-    current_state = career_agent.get_state(st.session_state.config)
-    messages = current_state.values.get("messages", [])
-    
-    if messages:
-        last_ai_message = next((m for m in reversed(messages) if isinstance(m, AIMessage) and not m.tool_calls), None)
-        
-        with col2:
-            st.subheader("📊 Match Evidence & Human Gate")
+    if uploaded_file is not None and not st.session_state.resume_processed:
+        with st.spinner("Extracting contents and loading local Vector Brain..."):
+            if uploaded_file.type == "application/pdf":
             
-            # Matplotlib Visualisation implementation
-            df_match = get_match_dataframe(messages)
+                try:
+                    vector_brain.process_and_store(uploaded_resume=uploaded_file,
+                                                                    source_name=uploaded_file.name,
+                                                                    type="career architecte")
+                    st.session_state.resume_processed = True
+                    st.success("✅ Vector Brain compiled for your session data!")
+                except Exception as e:
+                    st.error(f"🚩 ERROR PROCESSING AND STORING RESUME EMBEDDING VECTORS: {e}")
+                    print(f"🚩 ERROR PROCESSING AND STORING EMBEDDING VECTORS : {e}")
+            else:
+                st.error("⚠️ ERROR: Only PDF resume parsing is currently supported.")
+                print("⚠️ ERROR: Only PDF resume parsing is currently supported.")
+
+           
+    st.subheader("📋 2. Target Job Requirements")
+    # Tied directly to st.session_state via key="job_input_box" to ensure full deletion on reset
+    job_post = st.text_area("Paste target position announcements here", 
+                            height=250, 
+                            key=f"job_input_{st.session_state.session_index}")
+    
+    
+    # ensure the state of the graphe is empty
+    current_state = career_agent.get_state(st.session_state.config)
+    graph_messages = current_state.values.get("messages", [])
+
+    if not graph_messages:
+
+        # ensure that the resume is processed and that the job posting is well loaded before running the agent 
+        run_allowed = st.session_state.resume_processed and len(job_post) > 10
+        
+        # refresh  the page once so  the button is clickable when document is loaded
+        st.session_state.graph_paused = False
+        if "rerun_done" not in st.session_state:
+            st.session_state.rerun_done = False
+        if not st.session_state.rerun_done:
+            st.session_state.rerun_done = True
+            st.rerun()
+        
+        
+        if st.button("Execute Pipeline Optimization", type="primary" ,icon="🚀" ,use_container_width=True, disabled=not run_allowed, key="rocket lunch", shortcut="Enter" ):
+           
+            with st.spinner("Orchestrating agent network loops..."):
+                inputs:AgentState = {"messages": [HumanMessage(content=f"Analyze this job: {job_post}")], "verified_claims": []}
+                for event in career_agent.stream(inputs, st.session_state.config, stream_mode="values"):
+                    pass
+                st.session_state.graph_paused = True
+                st.rerun()
+        if not st.session_state.resume_processed:
+            st.caption("⚠️ Please upload a resume file above to activate the engine.")
+    else:
+        st.button("🧹 Clear Workspace & Reset Dashboard", type="secondary", use_container_width=True, on_click=clear_workspace)
+            
+
+
+# --- RIGHT MODULE: REVERSIBLE ANALYSIS AND LIVE CONVERSATION GATE ---
+with col2:
+    if graph_messages:
+        last_ai_message = next((m for m in reversed(graph_messages) if isinstance(m, AIMessage) and not m.tool_calls), None)
+        last_ai_text = extract_text_content(last_ai_message.content) if last_ai_message else ""
+
+        # Detect if the security guardrail node is executed during run
+        is_security_alert = "Security Guardrail Alert" in last_ai_text or "Security rejection" in last_ai_text
+
+        if is_security_alert:
+            st.error("🛡️ **Security Guardrail Active**")
+
+            st.markdown(
+                f"""
+                <div style="background-color: #fff2f2; border-left: 5px solid #e74c3c; padding: 16px; border-radius: 8px; margin-bottom: 16px;">
+                    <h4 style="color: #c0392b; margin-top: 0; margin-bottom: 8px;">⚠️ Request Terminated</h4>
+                </div>
+                """, 
+                unsafe_allow_html=True
+
+            )
+            st.warning("💡 **What happened?** The Security Gatekeeper detected an injection pattern, malicious instructions, or length anomaly in your request and aborted execution before reaching the model or tools.")
+            if st.button("🧹 Reset Workspace & Try Safe Input", type="primary", use_container_width=True):
+                clear_workspace()
+                st.rerun()
+
+        else:
+            st.subheader("📊 Execution Matrix Outputs")
+            
+            # A. Always Display Alignment Visuals
+            df_match = get_match_dataframe(graph_messages)
             if not df_match.empty:
-                fig, ax = plt.subplots(figsize=(6, 3.5))
-                
-                # Colors based on match strength
+                df_match = df_match.sort_values(by="Match Confidence", ascending=True) # type:ignore
+                fig, ax = plt.subplots(figsize=(6, max(2.2, len(df_match) * 0.45)))
                 colors = ['#2ecc71' if x >= 0.7 else '#f1c40f' if x >= 0.5 else '#e74c3c' for x in df_match['Match Confidence']]
-                
-                bars = ax.barh(df_match['Skill / Requirement'], df_match['Match Confidence'], color=colors, height=0.55)
-                ax.set_xlim(0, 1.0)
-                ax.set_xlabel('Match Score (0.0 - 1.0)', fontsize=9, fontweight='bold')
-                ax.set_title('Engineered Skill Alignment Matrix', fontsize=11, fontweight='bold', pad=10)
-                ax.xaxis.grid(True, linestyle='--', alpha=0.6)
-                
-                # Add text values to bars
+                bars = ax.barh(df_match['Skill / Requirement'], df_match['Match Confidence'], color=colors, height=0.5)
+                ax.set_xlim(0, 1.05)
+                ax.xaxis.grid(True, linestyle='--', alpha=0.5)
                 for bar in bars:
-                    width = bar.get_width()
-                    ax.text(width + 0.02, bar.get_y() + bar.get_height()/2, f'{width:.2f}', 
-                            va='center', ha='left', fontsize=8, fontweight='bold')
-                
+                    w = bar.get_width()
+                    ax.text(w + 0.02, bar.get_y() + bar.get_height()/2, f'{w:.2f}', va='center', fontsize=8, fontweight='bold')
                 plt.tight_layout()
                 st.pyplot(fig)
-                plt.close() # Prevent memory leaks
-            else:
+                plt.close(fig)
+            else :
                 st.warning("No search patterns mapped to render visual stats.")
 
-            # Show text match summary
-            if last_ai_message:
-                with st.expander("📄 View Detailed Technical Match Summary", expanded=True):
-                    st.markdown(last_ai_message.content)
-            
-            st.warning("🚨 **Decision Required:** Do you approve the verified credentials for this role?")
-            
-            # Side-by-side action buttons
-            gate_col1, gate_col2 = st.columns(2)
-            
-            with gate_col1:
-                approve_btn = st.button("✅ Approve & Draft", type="primary", use_container_width=True)
-            with gate_col2:
-                disapprove_btn = st.button("❌ Disapprove & Archive", type="secondary", use_container_width=True)
-            
-            # Case 1: Human Approves
-            if approve_btn:
-                with st.spinner("Resuming execution... Drafting your cover letter..."):
-                    for event in career_agent.stream(None, st.session_state.config, stream_mode="values"):
+        # B. Technical Summary Extender
+        if last_ai_message:
+            # Safely extract text for pattern matching
+            if "Match" in last_ai_text:
+                with st.expander("📄 View Extracted Verification Report", expanded=st.session_state.graph_paused):
+                    st.markdown(last_ai_text)
+
+        # C. Interrupted Verification Gate
+        if st.session_state.graph_paused:
+            st.warning("🚨 **Human Intervention Gate:** Approve data alignment scores below to build artifact.")
+            gc1, gc2 = st.columns(2)
+            with gc1:
+                if st.button("✅ Approve & Engineer Asset", type="primary", use_container_width=True):
+                    with st.spinner("Processing handover... Building cover letter..."):
+                        for event in career_agent.stream(None, st.session_state.config, stream_mode="values"):
+                            pass
+                        st.session_state.graph_paused = False
+                        st.rerun()
+            with gc2:
+                if st.button("❌ Disapprove & Reject", type="secondary", use_container_width=True, on_click=clear_workspace):
+                    with st.spinner("misalingment between score and data human dissapproved !!! \n Clearing Workspace"):
                         pass
-                    st.session_state.graph_paused = False
-                    st.rerun()
+ 
+        # D. Finished Artifact Output with Copy and Iterative Feedback Loops
+        if not st.session_state.graph_paused and len(graph_messages) > 3:
+            # Re-read trailing message out of state
+            latest_msg = graph_messages[-1]
+            print(f"LAST MESSAGE FROM THE GRAPHE BEFORE THE COVER LETTER IS ENGINEERED:\n {latest_msg}")
+            latest_msg_text_content = extract_text_content(latest_msg.content)
             
-            # Case 2: Human Rejects (Clean thread reset)
-            if disapprove_btn:
-                # Remove this thread state from database so it doesn't stay locked
-                try:
-                    conn = sqlite3.connect("career_architect.db")
-                    cursor = conn.cursor()
-                    # Clean checkpoints for this thread
-                    cursor.execute("DELETE FROM checkpoints WHERE thread_id = ?", (st.session_state.thread_id,))
-                    cursor.execute("DELETE FROM checkpoint_writes WHERE thread_id = ?", (st.session_state.thread_id,))
-                    conn.commit()
-                    conn.close()
-                except Exception as e:
-                    pass
+            if isinstance(latest_msg, AIMessage) and not latest_msg.tool_calls and "Technical Match" not in latest_msg_text_content:
+                st.success("🎉 Tailored Cover Letter Successfully Engineered!")
                 
-                st.session_state.graph_paused = False
-                st.error("🚫 **Application Terminated.** Match disapproved. Thread state cleared.")
-                st.info("You can now modify your search queries or paste a new job description to try again.")
+                # Render clean copyable text layout using standard markdown blocks
+                st.markdown("### Generated Asset Draft")
+                st.code(latest_msg_text_content, language="markdown") # Streamlit gives standard .code segments an instant hover 'Copy' button out of the box!
+                
+                # ---- FOURTH UPGRADE: REVISION FEEDBACK LOOP ----  
+                st.markdown("---")
+                st.subheader("💬 Refine Asset via Live Chat")
+                st.caption("Tell the agent what adjustments you want (e.g., 'Make it tone down the technical jargon' or 'Translate it to French').")
+                
+                # Render previous conversational changes if they exist
+                for past_msg in graph_messages:
+                    past_msg_text_content = extract_text_content(past_msg.content)
+                    if isinstance(past_msg, HumanMessage) and "Analyze this job" not in past_msg_text_content:
+                        st.chat_message("user").write(past_msg_text_content)
+                    elif isinstance(past_msg, AIMessage) and "Technical Match" not in past_msg_text_content and past_msg != latest_msg:
+                        # Only show older chat revisions
+                        if len(past_msg_text_content) < 1500: # Chat response text
+                            st.chat_message("assistant").code(past_msg_text_content, language="markdown")
 
-# 5. Step 3: Show Application Assets on Completion
-current_state = career_agent.get_state(st.session_state.config)
-messages = current_state.values.get("messages", [])
-
-if messages and not st.session_state.graph_paused:
-    final_message = messages[-1]
-    if isinstance(final_message, AIMessage) and not final_message.tool_calls:
-        # Ensure we are looking at the cover letter, not the initial analysis text
-        if "Technical Match" not in final_message.content and len(messages) > 3:
-            st.success("🎉 Tailored Cover Letter Successfully Engineered!")
-            st.text_area("Generated Cover Letter", value=final_message.content, height=450)
-            
-            # Button to restart/clear for the next job
-            if st.button("🧹 Clear and Analyze New Job"):
-                try:
-                    conn = sqlite3.connect("career_architect.db")
-                    cursor = conn.cursor()
-                    cursor.execute("DELETE FROM checkpoints WHERE thread_id = ?", (st.session_state.thread_id,))
-                    cursor.execute("DELETE FROM checkpoint_writes WHERE thread_id = ?", (st.session_state.thread_id,))
-                    conn.commit()
-                    conn.close()
-                except:
-                    pass
-                st.session_state.graph_paused = False
-                st.rerun()
+                # Feed entry input fields
+                feedback = st.chat_input("Ask for changes here...", key=f"chat_feedback_input_{st.session_state.session_index}")
+                
+                if feedback:
+                    # Append user feedback message structure directly to the frozen thread state
+                    with st.spinner("Re-engineering asset structure with changes..."):
+                        career_agent.update_state(st.session_state.config, {"messages": [HumanMessage(content=feedback)]})
+                        
+                        # Resume graph execution specifically into the chat refinement node
+                        for event in career_agent.stream(None, st.session_state.config, stream_mode="values"):
+                            pass
+                        st.rerun()
+    else:
+        st.info("✨ Systems idle. Upload credentials and paste job descriptions to start the engine loops.")

@@ -11,44 +11,90 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
-
-# import vector brain
 from pathlib import Path
-from sys import path
-root  = Path(__file__).resolve().parent.parent 
-print(root)
-path.append(str(root))
-from brain.vector_brain import Vector_Brain 
+import sys 
 
-# import the retriever
+print("STARTED RUN")
+
+root_path  = Path(__file__).resolve().parent.parent
+# print(root_path)
+if str(root_path)  not in sys.path:
+    sys.path.append(str(root_path))
+
+from brain.vector_brain import Vector_Brain 
 from brain.retriever import SkillValidator 
+from src.security.guardrails import SecurityGuardrail
 
 # load environment variables
 load_dotenv()
 
 ######## create the agent state
 class AgentState(TypedDict):
+    """Execution state tracking agent context and conversation history"""
     # ensure new messages are appended to the history
     messages: Annotated[List[BaseMessage] ,add_messages]
     # keep track of verified claims
     verified_claims: list[str]
 
 
+
+######### guardrail
+def guardrail_node(state: AgentState):
+    """
+    Evaluates inputs prior to LLM/Tool execution.
+    Halts graph immediately if validation checks fail.
+    """
+    print("🛡️ [GUARDRAIL NODE] Analyzing input parameters for security compliance...")
+    
+    # Extract the last incoming user message
+    last_message = state["messages"][-1]
+    user_text = last_message.content if isinstance(last_message.content, str) else str(last_message.content)
+    
+    guard = SecurityGuardrail()
+    is_safe, reason = guard.validate_input(user_text)
+    
+    if not is_safe:
+        print(f"🚨 [SECURITY REJECTION] {reason}")
+        # Append security warning flag to bypass processing
+        return {
+            "messages": [AIMessage(content=f"⚠️ [Security Guardrail Alert] Run terminated: {reason}")]
+        }
+        
+    print("✅ [GUARDRAIL NODE] Input safely validated.")
+    return {"messages": []}
+
+########### State graphe routing decision logic
+def route_security_check(state: AgentState):
+    """Determines whether to execute matching logic or abort immediately"""
+    last_msg = state["messages"][-1]
+    if "Security Guardrail Alert" in str(last_msg.content):
+        return "blocked"
+    return "safe"
+
+
+
 ########## Create the tools
 # Inintialize the vector brain
-brain = Vector_Brain("./chroma_db_3")
-vector_db = brain.get_vector_db()
-
 @tool
-def search_resume(query:str):
+def search_resume(original_queries:list[str], config:RunnableConfig):
     """
-    Search User's resume for specific skills or experience. 
-    This tool uses Query Expansion and Semantic Reranking to find the most 
-    accurate evidence.
+    Search User's resume vector database dynamically for specific skills or experiences 
+    using Query Expansion and Semantic Reranking to find the most accurate evidence.
     """
+    # Fetch the unique user thread ID from the active execution configuration
+    thread_id = config.get("configurable", {}).get("thread_id", "default_session")
+    persist_path = f"vector-stores/{thread_id}-db"
+
+    print(f"🔍 [TOOL EXECUTION] Connecting to dynamic database session: {persist_path}")
+    
+    # instantiate the Vector Brain with the user's isolated  files
+    vector_db = Vector_Brain(persist_path)
+    if vector_db:
+        brain = vector_db.get_vector_db()
+
     # get relevent context 
     skill_validator  = SkillValidator()
-    docs = skill_validator.get_verified_context(query=query, vector_db=vector_db, rank_threshold=.5)
+    docs = skill_validator.get_verified_context(original_queries=original_queries, vector_db=brain, num_samples=1, k=1, rank_threshold=.5)
 
     if isinstance(docs, str):
         return docs 
@@ -63,7 +109,7 @@ tools = [search_resume]
 
 ##### LLM setup
 llm = ChatGoogleGenerativeAI(
-    model = "gemini-2.5-flash-lite",
+    model = "gemini-3.1-flash-lite",
     temperature=0    
 )
 
@@ -83,24 +129,28 @@ llm = ChatGoogleGenerativeAI(
 # Bind llm with the tool
 llm_with_tools = llm.bind_tools(tools=tools)
 
-######## Search Resume the node
+######## Search Resume node
 def call_model(state: AgentState):
     """Reasoning node: Decides what information is needed."""
 
     system_prompt = (
         """
-        You are the Autonomous Career Architect. Your goal is to extract in a list essential skills from a job descriptions then
+        You are the Autonomous Career Architect. Your goal is to extract  essential skills from a job descriptions as a list, then
         query the user's resume with the list of skills using the 'search_resume' tool.\n
         1. Extract skills.\n
         2. Search for evidence.\n
         3. After receiving tool results, provide a final technical assessment on how the evidence fit the required skills. If no evidence is found be honset.\n
         4. If you see a 'Verified Resume Evidence' message, your only job is to refer to it to write the final assessment . Do not call the tool again.
-        5. Your final technical assessment summary will be automatically handed over to our 'Professional Writer' node to draft the application cover letter.
+        5. When writing the final techinal assessment summary always start with these words "FINAL TECHNICAL ASSESSMENT SUMMARY"
+        6. Make sure to reponse in the language the job description is written in. 
+        7. Your final technical assessment summary will be automatically handed over to our 'Professional Writer' node to draft the application cover letter.
+        IMPORTANT RULE: IF THE SKILL ARE MORE THAN 10 ONLY RETURN THE MOST ESSENTIAL SKILLS IN THE LIST NEEDED FOR THE ROLE
         DO NOT HALLUCINATE OR MAKE UP THINGS. ONLY REFER TO THE PROVIDED EVIDENCE. """
     )
 
     sys_message = SystemMessage(content=system_prompt)
     messages  = [sys_message] + state["messages"]
+
     print(f"⚠️📲 LLm call :{llm.get_name(name="Orchestration LLM")}")
     response = llm_with_tools.invoke(messages)
     
@@ -111,13 +161,13 @@ def call_model(state: AgentState):
 ############ Drafting logic
 
 Writer_llm =  ChatGoogleGenerativeAI(
-    model = "gemini-2.5-flash-lite",
+    model = "gemini-3.1-flash-lite",
     temperature=.7   
 )
 
 ###### Drafting node
 def drafting_node(state:AgentState):
-    """Takes the verified evidence analysis and draft a tailored cover letter"""
+    """Asset Generator Node: Translate matches into tailored cover letter"""
 
     # Get the final message that contains the final technical assesement content
     analysis = state["messages"][-1].content
@@ -134,14 +184,41 @@ def drafting_node(state:AgentState):
     - Reference the SPECIFIC verified evidence (e.g., mention the Google AI Agent Intensive).
     - Maintain a confident, engineering-focused tone.
     - Address the 'Nice-to-haves' honestly but with a growth mindset.
+    - Always respond in the language that FINAL TECHNICAL ASSESSMENT SUMMARY is written in if you are not explicitily prompted to use a different language
+    - Always start the cover letter with this words "COVER LETTER"
     """
 
     draft = Writer_llm.invoke([HumanMessage(content=prompt)])
+    print(f"⚠️📲 LLm call :{Writer_llm.get_name(name="Drafter LLM")}")
 
     # append the draft to the messages
-
     return {"messages":[draft]}
 
+# chat revision node
+refiner_llm = ChatGoogleGenerativeAI(
+                model="gemini-3.1-flash-lite", 
+                temperature=.5)
+
+def chat_revision_node(state:AgentState):
+    """
+    CHATTER NODE: Takes users feedback from the chat interface 
+    and iteratively rewrite the existing cover letter draft.
+    """
+    print("🔄 [REVISION NODE REACHED] Refining cover letter based on user feedback...")
+    
+    system_prompt = SystemMessage(content=(
+        "You are an Expert Technical Career Coach. Your job is to revise the generated "
+        "cover letter based strictly on the user's specific feedback or edits. "
+        "Maintain a confident tone."
+        "Use a 'Show, Don't Tell' approach"
+        "Maintain professional formatting and do not introduce unverified skills."
+        "Just do the edits and nothing else no need for explaination or comments on what you are doing"
+    ))
+    
+    messages = [system_prompt]+ state["messages"]
+    response = refiner_llm.invoke(messages)
+    print(f"⚠️📲 LLm call :{refiner_llm.get_name(name="Refiner LLM")}")
+    return {"messages": [response]}
 
 #################### Adding persistante memory 
 #### setup db 
@@ -153,13 +230,21 @@ memory = SqliteSaver(memory_connector_db)
 workflow = StateGraph(AgentState)
 
 # Add nodes
+workflow.add_node("guardrail", guardrail_node)
 workflow.add_node("agent", call_model)
 workflow.add_node("tools", ToolNode(tools))
-#add drafting node
 workflow.add_node("drafter", drafting_node)
+workflow.add_node("chatter", chat_revision_node)
 
 # Build Edges
-workflow.add_edge(START, "agent")
+workflow.add_edge(START, "guardrail")
+workflow.add_conditional_edges(
+    "guardrail", route_security_check,
+    {
+        "safe":"agent",
+        "blocked":END
+    }
+)
 workflow.add_conditional_edges(
     "agent", tools_condition,
     {
@@ -168,14 +253,15 @@ workflow.add_conditional_edges(
     }
     )
 workflow.add_edge("tools", "agent")
-# workflow.add_edge("agent", "drafter")
-workflow.add_edge("drafter", END)
+workflow.add_edge("drafter", "chatter")
+# have chatter loop back to itself as they may be a multi revision loop between user and agent 
+workflow.add_edge("chatter", "chatter")
 
 
-# complie
+# complie with  with memory and human in the loop interruptions 
 career_agent = workflow.compile(
     checkpointer=memory,
-    interrupt_before=["drafter"]
+    interrupt_before=["drafter", "chatter"]
 )
 
 if __name__ == "__main__":
@@ -199,9 +285,6 @@ if __name__ == "__main__":
         pass
 
     # STEP 2: Human gate
-    # You can now inspect state["messages"] to see the technical match.
-    # In a real app, this would be a "Review" screen in Streamlit.
-    
     # Ask  for Human approval before proceeding 
     user_approval = input("\n✅ Evidence found. Proceed to drafting? (y/n): ")
 
