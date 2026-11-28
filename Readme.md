@@ -77,23 +77,25 @@ Real-Time Cost & Token Telemetry (app.py): Tracks exact prompt and output token 
 
 ### 📁 Project Structure
 
-autonomous-career-architect/
-├── app.py                          # Main Streamlit UI, visualizations, telemetry & chat loop
-├── career_architect.db             # SQLite persistence database for LangGraph checkpoints
-├── .env                            # API keys and LangSmith tracing configuration
-├── requirements.txt                # Project dependencies
-└── src/
-    ├── agent/
-    │   ├── orchestration.py        # LangGraph workflow, nodes, edges & RunnableConfig tools
-    │   └── skills/
-    │       └── humanizer.md        # Modular agent skill instructions for natural writing
-    ├── brain/
-    │   ├── retriever.py            # Query expansion and LLM semantic reranking validator
-    │   └── vector_brain.py         # PDF text extraction, cleaning & session ChromaDB builder
-    ├── evals/
-    │   └── evaluator.py            # Automated LLM-as-a-Judge quality & factuality suite
-    └── security/
-        └── guardrails.py           # Prompt injection filters & token cost estimator
+       ```bash
+       Job-posting-helper-AI-Agent/
+       ├── app.py                          # Main Streamlit UI, visualizations, telemetry & chat loop
+       ├── career_architect.db             # SQLite persistence database for LangGraph checkpoints
+       ├── .env                            # API keys and LangSmith tracing configuration
+       ├── requirements.txt             # Project dependencies
+       └── src/
+       ├── agent/
+       │   ├── orchestration.py        # LangGraph workflow, nodes, edges & RunnableConfig tools
+       │   └── skills/
+       │       └── humanizer.md        # Modular agent skill instructions for natural writing
+       ├── brain/
+       │   ├── retriever.py            # Query expansion and LLM semantic reranking validator
+       │   └── vector_brain.py         # PDF text extraction, cleaning & session ChromaDB builder
+       ├── evals/
+       │   └── evaluator.py            # Automated LLM-as-a-Judge quality & factuality suite
+       └── security/
+              └── guardrails.py        # Prompt injection filters & token cost estimator
+       ```
 
 ### 🛠️ Tech Stack
 
