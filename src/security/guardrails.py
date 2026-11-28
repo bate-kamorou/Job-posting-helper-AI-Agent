@@ -33,15 +33,16 @@ class SecurityGuardrail:
                 return False, f"Potential prompt Injection attempt detected matching: '{pattern}'"
 
         # 2 safety length gate: protect llm fom buffer or token exhaustion attempts
-        if len(user_text) > 10000:
-            return False, "Input length exceed safe processing boundaries (max 10 000 characters)"
+        if len(user_text) > 20000:
+            return False, "Input length exceed safe processing boundaries (max 20 000 characters)"
+        
         return True, "Safe"
     
     # 3 cost 
     def estimate_session_cost(self , input_tokens: int, output_tokens: int, model: str ) -> Dict[str, Any]:
         """
-        Tracks consumption rates dynamically to monitor budget parameters.
-        Rates estimated based on standard Gemini API schedules.
+        Tracks consumption rates dynamically based on exact token usage reported by model metadata.
+        for budget monitoring  propose
         """
           # Costs per 1M tokens (Standard 2026 Developer pricing)
         pricing = {

@@ -13,11 +13,13 @@ import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pathlib import Path
 import sys 
+from src.agent.skills.humanizer_skill import  humanizer_skill
+
 
 print("STARTED RUN")
 
 root_path  = Path(__file__).resolve().parent.parent
-# print(root_path)
+print(root_path)
 if str(root_path)  not in sys.path:
     sys.path.append(str(root_path))
 
@@ -36,7 +38,13 @@ class AgentState(TypedDict):
     # keep track of verified claims
     verified_claims: list[str]
 
-
+#####$$$  LOAD AGENT HUMANISER SKILL
+def load_humainser_skill():
+    """Dynamically loads the Humanizer agent skill from the markdown skill file."""
+    if humanizer_skill:
+        return humanizer_skill
+    return """stripping out robotic cliches, rule-of-three triplets, superficial participle padding, and buzzwords
+    to ensure the generated cover letter reads like an authentic, highly polished human engineering note"""
 
 ######### guardrail
 def guardrail_node(state: AgentState):
@@ -70,7 +78,6 @@ def route_security_check(state: AgentState):
     if "Security Guardrail Alert" in str(last_msg.content):
         return "blocked"
     return "safe"
-
 
 
 ########## Create the tools
@@ -142,7 +149,7 @@ def call_model(state: AgentState):
         3. After receiving tool results, provide a final technical assessment on how the evidence fit the required skills. If no evidence is found be honset.\n
         4. If you see a 'Verified Resume Evidence' message, your only job is to refer to it to write the final assessment . Do not call the tool again.
         5. When writing the final techinal assessment summary always start with these words "FINAL TECHNICAL ASSESSMENT SUMMARY"
-        6. Make sure to reponse in the language the job description is written in. 
+        6. Make sure to always reponse in the language the job description is written in. 
         7. Your final technical assessment summary will be automatically handed over to our 'Professional Writer' node to draft the application cover letter.
         IMPORTANT RULE: IF THE SKILL ARE MORE THAN 10 ONLY RETURN THE MOST ESSENTIAL SKILLS IN THE LIST NEEDED FOR THE ROLE
         DO NOT HALLUCINATE OR MAKE UP THINGS. ONLY REFER TO THE PROVIDED EVIDENCE. """
@@ -172,18 +179,29 @@ def drafting_node(state:AgentState):
     # Get the final message that contains the final technical assesement content
     analysis = state["messages"][-1].content
 
+    # load thre humaniser skill
+    humaniser_skill_contente = load_humainser_skill()
+    print("LOADING THE HUMANIZER SKILL")
+
     # construct the writer instruction prompt
     prompt = f"""
     ACT AS: An Expert Technical Career Coach.
     INPUT: A technical match assessment between a candidate and a job.
     ASSESSMENT DATA:
     {analysis}
+    AGENT SKILL DEFINITION (HUMANISER SKILL):
+    {humaniser_skill_contente}
     TASK:
-    Draft a high-conversion, professional Cover Letter (max 300 words).
-    - Use a 'Show, Don't Tell' approach.
-    - Reference the SPECIFIC verified evidence (e.g., mention the Google AI Agent Intensive).
-    - Maintain a confident, engineering-focused tone.
-    - Address the 'Nice-to-haves' honestly but with a growth mindset.
+
+    # Draft a high-conversion, professional Cover Letter (max 300 words).
+    # - Use a 'Show, Don't Tell' approach.
+    # - Reference the SPECIFIC verified evidence (e.g., mention the Google AI Agent Intensive).
+    # - Maintain a confident, professional and focused tone.
+    # - Address the 'Nice-to-haves' honestly but with a growth mindset.
+
+    Draft a high-conversion, professional Cover Letter (max 300 words) adhering strictly to the Humanizer Skill constraints above.
+    - Always start the cover letter with: 'COVER LETTER'
+    - Reference specific verified experiences matching the candidate's actual credentials.
     - Always respond in the language that FINAL TECHNICAL ASSESSMENT SUMMARY is written in if you are not explicitily prompted to use a different language
     - Always start the cover letter with this words "COVER LETTER"
     """
@@ -205,10 +223,14 @@ def chat_revision_node(state:AgentState):
     and iteratively rewrite the existing cover letter draft.
     """
     print("🔄 [REVISION NODE REACHED] Refining cover letter based on user feedback...")
+
+    humanizer_skill_content = load_humainser_skill()
+    print("LOADING THE HUMANISER SKILL")
     
     system_prompt = SystemMessage(content=(
-        "You are an Expert Technical Career Coach. Your job is to revise the generated "
-        "cover letter based strictly on the user's specific feedback or edits. "
+        "You are an Expert Technical Career Coach. Revise the generated "
+        "cover letter based strictly on the user's specific feedback or edits. while maintaining the Humanizer Skill constraints:\n"
+        f"{humanizer_skill_content} \n"
         "Maintain a confident tone."
         "Use a 'Show, Don't Tell' approach"
         "Maintain professional formatting and do not introduce unverified skills."
